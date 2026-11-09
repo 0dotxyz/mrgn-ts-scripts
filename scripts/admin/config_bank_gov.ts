@@ -10,7 +10,7 @@ import { commonSetup } from "../../lib/common-setup";
 /**
  * If true, send the tx. If false, output the unsigned b58 tx to console.
  */
-const sendTx = false;
+const sendTx = true;
 
 /**
  * `lending_pool_configure_bank_gov` (0.1.12, governance admin): the risk-increasing half of the old
@@ -44,15 +44,14 @@ type Config = {
 };
 
 const config: Config = {
-  PROGRAM_ID: "MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA",
+  PROGRAM_ID: "stag8sTKds2h4KzjUw3zKTsxbqvT4XKHdaR9X9E6Rct",
   BANKS: [
     {
-      bank: new PublicKey("FWZbU8TSPyjyrWQASzujo7FjgF9f3GEkjaFAtbKWqjMH"), // sUSD
-      update: { tokenlessRepaymentsAllowed: true },
+      // stage Kamino USDC (group FCPfpH…); 300s like its prod twin 27Cpv49j… (same reserve)
+      bank: new PublicKey("8u7NuUBxckF2ouC3XKFkuxurinBYQTQiTcXVyqqoyRgM"),
+      update: { oracleMaxAge: 300 },
     },
   ],
-  BOOTSTRAP_GOVERNANCE_ADMIN: new PublicKey("CYXEgwbPHu2f9cY3mcUkinzDoDcsSan7myh1uBvYRbEw"),
-  MULTISIG: new PublicKey("CYXEgwbPHu2f9cY3mcUkinzDoDcsSan7myh1uBvYRbEw"),
 };
 
 /** Banks per transaction; each instruction is small, this just keeps long lists under 1232 bytes. */
