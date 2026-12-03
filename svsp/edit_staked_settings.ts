@@ -3,6 +3,7 @@
 // you're reading this)
 import {
   PublicKey,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
   Transaction,
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
@@ -18,7 +19,7 @@ import {
   assertKeysEqual,
   assertI80F48Approx,
   assertBNEqual,
-} from "../scripts/softTests";
+} from "../scripts/tests/softTests";
 import { deriveStakedSettings } from "../scripts/common/pdas";
 
 /**
@@ -39,7 +40,7 @@ type Config = {
   DEPOSIT_LIMIT?: BN;
   TOTAL_ASSET_VALUE_INIT_LIMIT?: BN;
   ORACLE_MAX_AGE?: number;
-  RISK_TIER: { collateral: {} } | { isolated: {} } | null;
+  RISK_TIER?: { collateral: {} } | { isolated: {} } | null;
 };
 
 const config: Config = {
@@ -49,8 +50,8 @@ const config: Config = {
   MULTISIG: new PublicKey("CYXEgwbPHu2f9cY3mcUkinzDoDcsSan7myh1uBvYRbEw"),
 
   // Leave these undefined if you do NOT want them to be changed
-  SOL_ORACLE: new PublicKey("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE"),
-  ASSET_WEIGHT_INIT: undefined,
+  SOL_ORACLE: undefined,
+  ASSET_WEIGHT_INIT: 0,
   ASSET_WEIGHT_MAINT: undefined,
   DEPOSIT_LIMIT: undefined,
   TOTAL_ASSET_VALUE_INIT_LIMIT: undefined,
@@ -101,10 +102,11 @@ async function main() {
   tx.add(
     await program.methods
       .editStakedSettings(editSettings)
-      .accountsPartial({
-        // group: args.group, // implied from stakedSettings
-        admin: config.ADMIN,
+      .accountsStrict({
+        marginfiGroup: config.GROUP_KEY,
+        governanceAdmin: config.ADMIN,
         stakedSettings: stakedSettingsKey,
+        instructionSysvar: SYSVAR_INSTRUCTIONS_PUBKEY,
       })
       .instruction(),
   );

@@ -51,79 +51,20 @@ const config: Config = {
   LUT: new PublicKey("CQ8omkUwDtsszuJLo9grtXCeEyDU4QqBLRv9AjRDaUZ3"),
   MULTISIG_PAYER: new PublicKey("CYXEgwbPHu2f9cY3mcUkinzDoDcsSan7myh1uBvYRbEw"),
 
-  // One tx per entry in this array:
+  // Operational USDS banks; collate all entries into one transaction.
   BANKS: [
-    // {
-    //   bank: new PublicKey("3Gm3ZbbPE7JnC5FxAgCj2i6pK22kjePa4y5NDVVENnjr"), // cgntSOL
-    //   config: {
-    //     assetWeightInit: null,
-    //     assetWeightMaint: null,
-    //     liabilityWeightInit: null,
-    //     liabilityWeightMaint: null,
-    //     depositLimit: new BN(40_000 * 10 ** 9),
-    //     borrowLimit: new BN(5_000 * 10 ** 9),
-    //     riskTier: null, // { isolated: {} },
-    //     assetTag: null,
-    //     totalAssetValueInitLimit: new BN(10_000_000),
-    //     interestRateConfig: {
-    //       protocolOriginationFee: null,
-    //       protocolIrFee: null,
-    //       protocolFixedFeeApr: null,
-    //       insuranceIrFee: null,
-    //       insuranceFeeFixedApr: null,
-    //       zeroUtilRate: null,
-    //       hundredUtilRate: null,
-    //       points: null,
-    //     },
-    //     operationalState: null,
-    //     oracleMaxAge: null,
-    //     oracleMaxConfidence: null,
-    //     permissionlessBadDebtSettlement: null,
-    //     freezeSettings: null,
-    //     tokenlessRepaymentsAllowed: null,
-    //   },
-    // },
-    {
-      bank: new PublicKey("DeyH7QxWvnbbaVB4zFrf4hoq7Q8z1ZT14co42BGwGtfM"),
-      config: {
-        assetWeightInit: null,
-        assetWeightMaint: null,
-        liabilityWeightInit: null,
-        liabilityWeightMaint: null,
-        depositLimit: new BN("60000000000000000"),
-        borrowLimit: new BN("150000000000000"),
-        riskTier: null, // { isolated: {} },
-        assetTag: null,
-        totalAssetValueInitLimit: null,
-        interestRateConfig: {
-          protocolOriginationFee: null,
-          protocolIrFee: null,
-          protocolFixedFeeApr: null,
-          insuranceIrFee: null,
-          insuranceFeeFixedApr: null,
-          zeroUtilRate: null,
-          hundredUtilRate: null,
-          points: null,
-        },
-        operationalState: { operational: {} },
-        oracleMaxAge: null,
-        oracleMaxConfidence: null,
-        permissionlessBadDebtSettlement: null,
-        freezeSettings: null,
-        tokenlessRepaymentsAllowed: null,
-        liquidationLiquidatorFee: null,
-        liquidationInsuranceFee: null,
-        circuitBreakerEnabled: null,
-        cbDeviationBpsTiers: null,
-        cbTierDurationsSeconds: null,
-        cbEscalationWindowMult: null,
-        cbEmaAlphaBps: null,
-        cbWindowSeconds: null,
-        cbWindowMaxUpBps: null,
-        cbWindowMaxDownBps: null,
-      },
+    "4VgNUPbdTNJ6a8NcLZDrjqtxpRk1fK7NDpMBSmvGVwHn",
+    "8J7nwjQwKTFmx1FkhGN2YeKhMTC6r7kZnHAK8hLK7rLm",
+    "FDsf8sj6SoV313qrA91yms3u5b3P4hBxEPvanVs8LtJV",
+    "FLwQ2tV4gPHKWY1jwdB3Hp8Z18nU4WngvNgJn3qZVGd7",
+  ].map((bank) => ({
+    bank: new PublicKey(bank),
+    config: {
+      ...bankConfigOptDefault(),
+      interestRateConfig: null,
+      operationalState: { reduceOnlyWithBorrowingPower: {} },
     },
-  ],
+  })),
 };
 
 export function bankConfigOptDefault(): BankConfigOptRaw {
@@ -325,6 +266,7 @@ type BankConfigOptRaw = {
     | { paused: {} }
     | { operational: {} }
     | { reduceOnly: {} }
+    | { reduceOnlyWithBorrowingPower: {} }
     | null;
 
   oracleMaxConfidence: number | null;
