@@ -43,7 +43,8 @@ const config: Config = {
   // FLOW_ADMIN: new PublicKey("BACjgGYJYwVRRpnHJfcjykfkp2Xu118ghx5fYL1wgY7p"),
   // EMISS_ADMIN: new PublicKey("BACjgGYJYwVRRpnHJfcjykfkp2Xu118ghx5fYL1wgY7p"),
   // META_ADMIN: new PublicKey("B2QBNiT857wyU56jffuy5i7YPpLC9eUwJ99CzJt52RN9"),
-  RISK_ADMIN: new PublicKey("CYXEgwbPHu2f9cY3mcUkinzDoDcsSan7myh1uBvYRbEw"),
+  // prod zeeper (keeper hot wallet)
+  RISK_ADMIN: new PublicKey("zeEyPNeYWBzRsJW2NW2yXUMX4JuwBZq9tBHkSeZZis3"),
   // EMODE_MAX_INIT_LEVERAGE: bigNumberToWrappedI80F48(20),
   // EMODE_MAX_MAINT_LEVERAGE: bigNumberToWrappedI80F48(40),
 
@@ -85,7 +86,9 @@ async function main() {
   }
 
   let groupBefore = await program.account.marginfiGroup.fetch(config.GROUP);
-  // console.log("Current risk admin:", groupBefore.riskAdmin.toString());
+  console.log("current admin:", groupBefore.admin.toString());
+  console.log("current governance admin:", groupBefore.governanceAdmin.toString());
+  console.log("current risk admin:", groupBefore.riskAdmin.toString());
 
   // 0.1.12: the e-mode/risk admins and leverage caps moved to `marginfi_group_configure_gov`,
   // signed by the governance admin. Unset fields are left unchanged.
@@ -207,6 +210,13 @@ async function main() {
       requireAllSignatures: false,
       verifySignatures: false,
     });
+    const sim = await connection.simulateTransaction(transaction);
+    console.log(
+      "simulate:",
+      sim.value.err ? "FAIL " + JSON.stringify(sim.value.err) : "ok",
+      `(${sim.value.unitsConsumed} CU)`,
+    );
+    if (sim.value.err) (sim.value.logs ?? []).forEach((l) => console.log("  " + l));
     const base58Transaction = bs58.encode(serializedTransaction);
     console.log("Base58-encoded transaction:", base58Transaction);
   }

@@ -74,7 +74,7 @@ const SEIZE_MARGIN = BigNumber(0.98);
 /// mSOL/LST/PT wrappers keep their exchange rate in `cache.priceMultiplier` and the engine
 /// multiplies the two (see `update_cache_price`), so both the price and its confidence have to
 /// be scaled by it. The stored confidence is already multiplied by `CONF_INTERVAL_MULTIPLE`.
-function bankPrice(bank: any): { price: BigNumber; conf: BigNumber } {
+export function bankPrice(bank: any): { price: BigNumber; conf: BigNumber } {
   let mult = wrappedI80F48toBigNumber(bank.cache.priceMultiplier);
   if (mult.isZero()) mult = BigNumber(1);
   return {
@@ -95,7 +95,7 @@ const DUST_LIAB_VALUE = BigNumber(0.001);
 /// Mirrors `get_remaining_accounts_per_bank` and the per-setup `ais` layout in `price.rs`. Every
 /// setup must be listed: a bank that contributes no accounts silently shifts every later balance
 /// and the health check fails with `InvalidBankAccount`.
-const ORACLE_KEY_INDICES: Record<string, number[]> = {
+export const ORACLE_KEY_INDICES: Record<string, number[]> = {
   fixed: [],
   pythPushOracle: [0],
   scope: [0],
@@ -122,7 +122,7 @@ const ORACLE_KEY_INDICES: Record<string, number[]> = {
 };
 
 /// Setups holding a Kamino reserve in `integrationAcc1`, which needs a refresh ix.
-const KAMINO_SETUPS = new Set([
+export const KAMINO_SETUPS = new Set([
   "kaminoPythPush",
   "fixedKamino",
   "kaminoMsol",
@@ -130,7 +130,7 @@ const KAMINO_SETUPS = new Set([
 ]);
 
 /// Setups holding a JupLend Lending state in `integrationAcc1`, which needs an updateRate ix.
-const JUPLEND_SETUPS = new Set([
+export const JUPLEND_SETUPS = new Set([
   "juplendPythPull",
   "fixedJuplend",
   "juplendMsol",
@@ -142,7 +142,7 @@ const SPL_SINGLE_POOL_PROGRAM_ID = new PublicKey(
 );
 
 /// `derive_staked_onramp_from_vote`: the single-pool on-ramp stake account for a validator.
-function deriveStakedOnramp(voteAccount: PublicKey): PublicKey {
+export function deriveStakedOnramp(voteAccount: PublicKey): PublicKey {
   const [pool] = PublicKey.findProgramAddressSync(
     [Buffer.from("pool"), voteAccount.toBuffer()],
     SPL_SINGLE_POOL_PROGRAM_ID,
