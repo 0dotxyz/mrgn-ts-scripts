@@ -5,12 +5,9 @@
  * from the liability bank's insurance vault, the rest socialized across that bank's depositors
  * (asset share value drops). The account is flagged DISABLED / has_been_bankrupted.
  *
- * Signer must be the group's risk admin (or admin). The usual flow:
- *   1. Squads: scripts/admin/configure_group.ts with RISK_ADMIN = KiVS (deleverager wallet).
- *   2. Dry run (SEND = false): simulates every tx, writes the plan + per-bank impact. Works before
- *      step 1 too (simulates as the current risk admin).
- *   3. SEND = true: settles everything, writes a CSV log.
- *   4. Squads: revert RISK_ADMIN to CYXEgwbPHu2f9cY3mcUkinzDoDcsSan7myh1uBvYRbEw.
+ * Signer must be the group's risk admin (set it with scripts/admin/configure_group.ts). Dry run
+ * (SEND = false) simulates every tx and writes the plan + per-bank impact; SEND = true settles
+ * and writes a CSV log.
  *
  * Transactions are v1 (SIMD-0385, lib/tx-v1.ts): up to 4096 bytes / 64 keys, no lookup tables,
  * compute budget + priority fee in the message config.
@@ -53,7 +50,7 @@ import {
 } from "./deleverage";
 
 /** false = dry run: build + simulate everything, send nothing. */
-const SEND = true;
+const SEND = false;
 
 const config = {
   PROGRAM_ID: "MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA",

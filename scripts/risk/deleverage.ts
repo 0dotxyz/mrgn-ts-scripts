@@ -49,7 +49,7 @@ import {
 import { updateLut } from "../../luts/update_lut";
 import { briefError, bytesToF64 } from "../../lib/utils";
 
-const sendTx = true;
+const sendTx = false;
 
 type Balances = Array<{
   bankPk: PublicKey;
@@ -201,21 +201,14 @@ type Mode = "liability" | "collateral";
 const grandConfig = {
   PROGRAM_ID: "MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA",
   MODE: "liability" as Mode,
-  BANK: new PublicKey("FWZbU8TSPyjyrWQASzujo7FjgF9f3GEkjaFAtbKWqjMH"), // sUSD
+  BANK: new PublicKey("3RVamPQE3nDViuUU7wdZJgnru7Q93cRzdysXA8kjxMiq"), // zBTC
   LUT: new PublicKey("3S5KoqRRSEhWSsmfszFnKHaEAE9Yxt5dEMNHm65xqpX8"),
 
-  /**
-   * Produced by fetch-accounts-for-bank.ts (ONLY_LIABS for "liability" mode,
-   * ONLY_COLLATERAL_BACKING_DEBT for "collateral" mode).
-   */
-  DUMP: "logs/FWZbU8TSPyjyrWQASzujo7FjgF9f3GEkjaFAtbKWqjMH_accounts.json",
+  /** fetch-accounts-for-bank.ts output (ONLY_LIABS / ONLY_COLLATERAL_BACKING_DEBT per MODE). */
+  DUMP: "logs/3RVamPQE3nDViuUU7wdZJgnru7Q93cRzdysXA8kjxMiq_accounts.json",
   /** Wallet holding the tokens used to repay. Must be the group's risk admin. */
   WALLET: "/.config/deleverager/id.json",
-  /**
-   * "collateral" mode only: when the wallet cannot cover a debt, repay what it holds and seize
-   * proportionally instead of stopping the run. Re-run with more funds to finish the remainder.
-   * Stops once the wallet can cover less than PARTIAL_MIN_REPAY_USD of an account's debt.
-   */
+  /** "collateral" mode: repay what the wallet holds and seize proportionally instead of stopping. */
   PARTIAL: false,
   /**
    * Resume point: skip every account until this one (inclusive). Set it to the pubkey the last

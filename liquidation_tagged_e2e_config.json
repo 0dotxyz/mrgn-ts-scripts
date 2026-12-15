@@ -1,8 +1,0 @@
-{
-  "PROGRAM_ID": "stag8sTKds2h4KzjUw3zKTsxbqvT4XKHdaR9X9E6Rct",
-  "LIQUIDATOR_WALLET_PATH": "/.config/deleverager/id.json",
-  "LIQUIDATEE_WALLET_PATH": "/.config/liquidatee/id.json",
-  "COLLATERAL_MINT": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-  "COLLATERAL_PLACEHOLDER_ORACLE": "Dpw1EAVrSB1ibxiDQyTAW6Zip3J4Btk2x4SgApQCeFbX",
-  "DEBT_MINT": "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo"
-}

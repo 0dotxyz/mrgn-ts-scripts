@@ -72,8 +72,7 @@ export async function setFixedOraclePrice(
   const transaction = new Transaction();
 
   for (const cfg of configs) {
-    // Kamino/Drift/JupLend banks become FixedKamino/FixedDrift/FixedJuplend, which still
-    // validate their venue account (`oracle_keys[1]`).
+    // Integration banks (FixedKamino/FixedDrift/FixedJuplend) still validate oracle_keys[1].
     const bank = await program.account.bank.fetch(cfg.bank);
     const remaining = [ASSET_TAG_KAMINO, ASSET_TAG_DRIFT, ASSET_TAG_JUPLEND].includes(
       bank.config.assetTag,

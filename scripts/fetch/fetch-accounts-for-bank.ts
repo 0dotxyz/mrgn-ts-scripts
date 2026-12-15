@@ -11,15 +11,14 @@ type Config = {
   BANK: PublicKey;
   // Whether to only include the accounts with active liability positions in the bank
   ONLY_LIABS: boolean;
-  // Whether to only include the accounts using the bank as collateral (asset position) while
-  // borrowing anything, e.g. to deleverage everyone a ReduceOnly collateral bank still backs
+  // Whether to only include the accounts using the bank as collateral while borrowing anything
   ONLY_COLLATERAL_BACKING_DEBT: boolean;
 };
 
 const config: Config = {
   PROGRAM_ID: "MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA",
-  BANK: new PublicKey("FWZbU8TSPyjyrWQASzujo7FjgF9f3GEkjaFAtbKWqjMH"), // sUSD
-  ONLY_LIABS: true,
+  BANK: new PublicKey("3RVamPQE3nDViuUU7wdZJgnru7Q93cRzdysXA8kjxMiq"),
+  ONLY_LIABS: false,
   ONLY_COLLATERAL_BACKING_DEBT: false,
 };
 

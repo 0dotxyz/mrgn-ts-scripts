@@ -6,8 +6,6 @@
  * the socialized-loss step in `handle_bankruptcy`.
  *
  * SEND = false simulates only. AMOUNT_UI = null deposits the wallet's whole balance of the mint.
- *
- * Run: npx ts-node scripts/risk/emissions_deposit.ts
  */
 import {
   ComputeBudgetProgram,
@@ -21,18 +19,15 @@ import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import BigNumber from "bignumber.js";
 import { commonSetup } from "../../lib/common-setup";
 
-const SEND = true;
+const SEND = false;
 
 const config = {
   PROGRAM_ID: "MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA",
-  /** LST bank (mint LSTxxxnJzKDFSLr4dUkPcmCf5VyryEqzPLz5j4bpxFp). */
-  BANK: new PublicKey("DMoqjmsuoru986HgfjqrKEvPv8YBufvBGADHUonkadC5"),
-  /** KiVSJuZ2kt1X1bpheKTocJM4MWRx6Ua2mS4tesXAMyH. Signs and funds the deposit. */
+  BANK: new PublicKey("DMoqjmsuoru986HgfjqrKEvPv8YBufvBGADHUonkadC5"), // LST
+  /** Signs and funds the deposit. */
   WALLET: "/.config/deleverager/id.json",
   /** Whole tokens to deposit, or null for the wallet's entire balance of the bank mint. */
-  AMOUNT_UI: 105.759419 as number | null,
-  /** Reference for the printout: total LST socialized on 2026-11-26 (215 legs, from logs/bankruptcy_send_*.csv). */
-  SOCIALIZED_UI: 105.759419,
+  AMOUNT_UI: null as number | null,
   PRIORITY_MICRO_LAMPORTS: 50_000,
 };
 
@@ -78,10 +73,6 @@ async function main() {
   console.log(`deposit         ${amountNative.div(scale).toFixed()} (${amountNative.toFixed()} native)`);
   console.log(`bank deposits   ${totalAssets.div(scale).toFixed(4)} tokens over ${totalShares.div(scale).toFixed(4)} shares`);
   console.log(`asset share val ${asv.toFixed(12)} -> ${newAsv.toFixed(12)}  (+${newAsv.div(asv).minus(1).times(100).toFixed(4)}%)`);
-  if (config.SOCIALIZED_UI) {
-    const diff = amountNative.div(scale).minus(config.SOCIALIZED_UI);
-    console.log(`vs socialized   ${config.SOCIALIZED_UI}  (${diff.gte(0) ? "+" : ""}${diff.toFixed(4)})`);
-  }
 
   const problems: string[] = [];
   if (amountNative.lte(0)) problems.push("amount is zero");

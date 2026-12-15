@@ -10,7 +10,7 @@ import { commonSetup } from "../../lib/common-setup";
 /**
  * If true, send the tx. If false, output the unsigned b58 tx to console.
  */
-const sendTx = true;
+const sendTx = false;
 
 /**
  * `lending_pool_configure_bank_gov` (0.1.12, governance admin): the risk-increasing half of the old
@@ -35,11 +35,6 @@ export type BankGovEntry = {
 type Config = {
   PROGRAM_ID: string;
   BANKS: BankGovEntry[];
-  /**
-   * Groups start without a governance admin. If set and the group has none yet, the first tx
-   * bootstraps it (signed by the group admin) before the updates, which it then signs.
-   */
-  BOOTSTRAP_GOVERNANCE_ADMIN?: PublicKey;
   MULTISIG?: PublicKey; // May be omitted if not using squads
 };
 
@@ -47,9 +42,8 @@ const config: Config = {
   PROGRAM_ID: "stag8sTKds2h4KzjUw3zKTsxbqvT4XKHdaR9X9E6Rct",
   BANKS: [
     {
-      // stage Kamino USDC (group FCPfpH…); 300s like its prod twin 27Cpv49j… (same reserve)
-      bank: new PublicKey("8u7NuUBxckF2ouC3XKFkuxurinBYQTQiTcXVyqqoyRgM"),
-      update: { oracleMaxAge: 300 },
+      bank: new PublicKey("11111111111111111111111111111111"),
+      update: { assetWeightInit: 0.5, assetWeightMaint: 0.6 },
     },
   ],
 };
@@ -78,22 +72,10 @@ export async function configBankGov(
     v === undefined ? null : bigNumberToWrappedI80F48(v);
 
   const groupKey = (await program.account.bank.fetch(config.BANKS[0].bank)).group;
-  const group = await program.account.marginfiGroup.fetch(groupKey);
-  const bootstrap =
-    config.BOOTSTRAP_GOVERNANCE_ADMIN && group.governanceAdmin.equals(PublicKey.default);
-  const governanceAdmin = bootstrap ? config.BOOTSTRAP_GOVERNANCE_ADMIN : group.governanceAdmin;
-  console.log(`governance admin: ${governanceAdmin}${bootstrap ? " (bootstrapped in the first tx)" : ""}`);
+  const { governanceAdmin } = await program.account.marginfiGroup.fetch(groupKey);
 
   for (let start = 0; start < config.BANKS.length; start += BANKS_PER_TX) {
     const transaction = new Transaction();
-    if (bootstrap && start === 0) {
-      transaction.add(
-        await program.methods
-          .marginfiGroupSetGovernanceAdmin(governanceAdmin)
-          .accounts({ marginfiGroup: groupKey, signer: group.admin })
-          .instruction(),
-      );
-    }
     for (const { bank, update } of config.BANKS.slice(start, start + BANKS_PER_TX)) {
       transaction.add(
         await program.methods
