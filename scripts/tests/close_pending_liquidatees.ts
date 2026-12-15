@@ -5,7 +5,7 @@ import { commonSetup } from "../../lib/common-setup";
 /**
  * If true, close every due account. If false, only list what is due (sends nothing).
  */
-const sendTx = true;
+const sendTx = false;
 
 const config = {
   PROGRAM_ID: "stag8sTKds2h4KzjUw3zKTsxbqvT4XKHdaR9X9E6Rct",

@@ -1,6 +1,4 @@
 import {
-  AccountMeta,
-  Connection,
   PublicKey,
   SYSVAR_INSTRUCTIONS_PUBKEY,
   Transaction,
@@ -9,15 +7,7 @@ import {
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
 import { bs58 } from "@coral-xyz/anchor/dist/cjs/utils/bytes";
-import { Program } from "@coral-xyz/anchor";
-import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { commonSetup } from "../../lib/common-setup";
-import { Marginfi } from "../../idl/marginfi";
-import {
-  deriveFeeVaultAuthority,
-  deriveInsuranceVaultAuthority,
-  deriveLiquidityVaultAuthority,
-} from "../common/pdas";
 
 const sendTx = false;
 
@@ -25,8 +15,6 @@ type Config = {
   PROGRAM_ID: string;
   BANKS: PublicKey[];
   FORCE?: boolean;
-  /** 0.1.13+: also close the (empty) liquidity/insurance/fee vaults and reclaim their rent. */
-  CLOSE_VAULTS?: boolean;
   MULTISIG?: PublicKey;
   LUT?: PublicKey;
 };
@@ -34,10 +22,9 @@ type Config = {
 const config: Config = {
   PROGRAM_ID: "MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA",
   BANKS: [
-    "11111111111111111111111111111111",
+    // "<bank pubkey>", // NAME
   ].map((b) => new PublicKey(b)),
   FORCE: true,
-  CLOSE_VAULTS: false,
   MULTISIG: new PublicKey("CYXEgwbPHu2f9cY3mcUkinzDoDcsSan7myh1uBvYRbEw"),
   LUT: new PublicKey("UzGyBno8GEZDapsj1FAy11aquXby1wkxeeDa4Y5TdPN"),
 };
@@ -64,9 +51,6 @@ export async function closeBank(sendTx: boolean, config: Config, walletPath: str
         .accounts({
           bank,
         })
-        .remainingAccounts(
-          config.CLOSE_VAULTS ? await vaultAccounts(program, connection, bank) : [],
-        )
         .instruction()
     );
   }
@@ -86,7 +70,6 @@ export async function closeBank(sendTx: boolean, config: Config, walletPath: str
       .flatMap((ix) => ix.keys)
       .filter((k) => !k.isSigner && !inLut.has(k.pubkey.toBase58()))
       .filter((k) => !k.pubkey.equals(SYSVAR_INSTRUCTIONS_PUBKEY))
-      .filter((k) => !k.pubkey.equals(TOKEN_PROGRAM_ID) && !k.pubkey.equals(TOKEN_2022_PROGRAM_ID))
       .map((k) => k.pubkey.toBase58());
     if (missing.length > 0) throw new Error(`LUT is missing: ${[...new Set(missing)].join(", ")}`);
     const { blockhash } = await connection.getLatestBlockhash();
@@ -109,35 +92,6 @@ export async function closeBank(sendTx: boolean, config: Config, walletPath: str
     });
     console.log("Base58-encoded transaction:", bs58.encode(serializedTransaction));
   }
-}
-
-/** `close_bank`'s optional vault accounts: the token program, then each vault and its authority. */
-async function vaultAccounts(
-  program: Program<Marginfi>,
-  connection: Connection,
-  bankPk: PublicKey,
-): Promise<AccountMeta[]> {
-  const bank = await program.account.bank.fetch(bankPk);
-  const tokenProgram = (await connection.getAccountInfo(bank.mint))!.owner;
-  const pid = program.programId;
-  const vaults: [PublicKey, PublicKey][] = [
-    [bank.liquidityVault, deriveLiquidityVaultAuthority(pid, bankPk)[0]],
-    [bank.insuranceVault, deriveInsuranceVaultAuthority(pid, bankPk)[0]],
-    [bank.feeVault, deriveFeeVaultAuthority(pid, bankPk)[0]],
-  ];
-  for (const [vault] of vaults) {
-    const { amount } = (await connection.getTokenAccountBalance(vault)).value;
-    if (amount !== "0") {
-      throw new Error(`bank ${bankPk}: vault ${vault} still holds ${amount}; empty it first`);
-    }
-  }
-  return [
-    { pubkey: tokenProgram, isSigner: false, isWritable: false },
-    ...vaults.flatMap(([vault, authority]) => [
-      { pubkey: vault, isSigner: false, isWritable: true },
-      { pubkey: authority, isSigner: false, isWritable: false },
-    ]),
-  ];
 }
 
 if (require.main === module) {

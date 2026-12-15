@@ -55,7 +55,7 @@ const SEND = false;
 const config = {
   PROGRAM_ID: "MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA",
   GROUP: new PublicKey("4qp6Fx6tnZkY5Wropq9wUYgtFxXKwE6viZxFHg3rdAG8"),
-  /** KiVSJuZ2kt1X1bpheKTocJM4MWRx6Ua2mS4tesXAMyH. Pays fees; must be the risk admin when SEND. */
+  /** Pays fees; must be the risk admin when SEND. */
   WALLET: "/.config/deleverager/id.json",
 
   /** Candidate list. Every candidate is re-checked on-chain, the API only narrows the scan. */
@@ -92,7 +92,7 @@ const config = {
   AUTO_WRAP_SOL: true,
   /** Collateral positions below this (USD) are left in place; the $0.10 limit is on the total. */
   SEIZE_MIN_USD: 0.001,
-  /** KiVS-owned LUT used by deleverage.ts txs (v0; extended on demand). */
+  /** Wallet-owned LUT for deleverage.ts txs (extended on demand). */
   DELEVERAGE_LUT: new PublicKey("3S5KoqRRSEhWSsmfszFnKHaEAE9Yxt5dEMNHm65xqpX8"),
 
   /** Upper bound per tx; the hard limits are v1's 64 keys / 4096 bytes / 1.4M CU. */
@@ -149,7 +149,9 @@ async function main() {
   );
 
   const group = await program.account.marginfiGroup.fetch(config.GROUP);
-  const isRiskAdmin = wallet.equals(group.riskAdmin) || wallet.equals(group.admin);
+  // handle_bankruptcy also accepts the admin, but SEIZE_FIRST's start_deleverage needs the risk admin.
+  const isRiskAdmin =
+    wallet.equals(group.riskAdmin) || (!config.SEIZE_FIRST && wallet.equals(group.admin));
   if (SEND && !isRiskAdmin) {
     throw new Error(
       `wallet ${wallet.toBase58()} is not the group risk admin (${group.riskAdmin.toBase58()}). ` +
@@ -664,7 +666,7 @@ async function main() {
   for (const [r, n] of reasons) console.log(`  ${n} x ${r}`);
   console.log(`skipped before simulation: ${[...skipped.values()].reduce((s, a) => s + a.length, 0)} (see SKIPPED above)`);
   console.log(`log: ${logFile}`);
-  if (SEND) console.log("\nNext: revert RISK_ADMIN to CYXEgwbPHu2f9cY3mcUkinzDoDcsSan7myh1uBvYRbEw via Squads.");
+  if (SEND) console.log("\nNext: revert RISK_ADMIN via Squads if it was switched for this run.");
 }
 
 /** Move `lamports` of SOL into the wallet's wSOL ATA (created if missing). Sent as a v1 tx. */

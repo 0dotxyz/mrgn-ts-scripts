@@ -243,7 +243,7 @@ const KEEPER_WEIGHT_MAINT = 0.95;
 /** Collateral weights a reused setup restores before borrowing: the lowest of the bank defaults. */
 const REUSED_WEIGHT_INIT = 0.6;
 const REUSED_WEIGHT_MAINT = 0.75;
-/** SOL for rent and fees. A fresh setup pays for the group and 29 banks; a reused one only for the
+/** SOL for rent and fees. A fresh setup pays for the group and its banks; a reused one only for the
  * ADDED_BANKS it still lacks. */
 const LIQUIDATOR_SOL_FRESH = new BN(1.4 * 10 ** 9);
 const LIQUIDATOR_SOL_REUSED = new BN(0.05 * 10 ** 9);

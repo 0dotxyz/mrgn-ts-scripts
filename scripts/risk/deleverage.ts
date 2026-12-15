@@ -14,7 +14,6 @@ import { BN } from "@coral-xyz/anchor";
 import {
   createAssociatedTokenAccountIdempotentInstruction,
   getAssociatedTokenAddressSync,
-  TOKEN_PROGRAM_ID,
   wrappedI80F48toBigNumber,
 } from "@mrgnlabs/mrgn-common";
 import {
@@ -211,7 +210,7 @@ const grandConfig = {
   /** "collateral" mode: repay what the wallet holds and seize proportionally instead of stopping. */
   PARTIAL: false,
   /**
-   * Resume point: skip every account until this one (inclusive). Set it to the pubkey the last
+   * Resume point: skip every account before this one. Set it to the pubkey the last
    * run stopped on after topping the wallet back up. Empty string starts from the beginning.
    */
   START_FROM: "",
@@ -301,8 +300,8 @@ async function main() {
 
   console.log("\n====== RUN SUMMARY ======");
   console.log(`deleveraged:      ${done}`);
-  console.log(`skipped (no liab): ${skipped}`);
-  console.log(`failed to send:   ${failed}`);
+  console.log(`skipped:          ${skipped}`);
+  console.log(`failed:           ${failed}`);
   if (grandConfig.MODE === "liability") {
     console.log(`debt repaid:      ${tok(repaidNative)}  (${usd(repaidUsd)})`);
   } else {
@@ -383,11 +382,12 @@ export async function deleverage(
 
   const liabBank = fetchedBanks.get(config.BANK.toBase58());
   const liabMint = liabBank.mint;
+  const liabTokenProgram = (await connection.getAccountInfo(liabMint)).owner;
   const liabAta = getAssociatedTokenAddressSync(
     liabMint,
     user.wallet.publicKey,
     true,
-    TOKEN_PROGRAM_ID,
+    liabTokenProgram,
   );
 
   if (!fetchedGroups.has(liabBank.group.toBase58())) {
@@ -606,11 +606,9 @@ export async function deleverage(
   }
 
   /**
-   * Prices come from a simulated `pulse_health`: the per-balance (biased) prices the
-   * program itself computes, written to the account's health cache. Bank caches can be days old
-   * (a quiet bank's is only refreshed when someone touches it), and sizing from a stale one
-   * over-seizes and trips WorseHealthPostLiquidation. Banks the pulse could not price (e.g. a
-   * ReduceOnly collateral bank the init pass weighs at zero) fall back to the cache.
+   * Fresh prices from a simulated `pulse_health` (the health cache holds the init pass's
+   * time-weighted prices; `end_deleverage` uses spot, so SEIZE_MARGIN absorbs the gap). Bank caches
+   * can be days old. Banks the pulse could not price fall back to the cache.
    */
   const livePrices = await pulsePrices(
     program,
@@ -624,6 +622,15 @@ export async function deleverage(
     const live = livePrices.get(bankPk.toBase58());
     return live ? { price: live, conf: BigNumber(0) } : bankPrice(bank);
   };
+  if (config.MODE === "liability" && livePrices.has(config.BANK.toBase58())) {
+    const { price, conf } = priceFor(config.BANK, liabBank);
+    const liabTokensUi = liabNative.dividedBy(10 ** liabBank.mintDecimals);
+    liabUsd = liabTokensUi.multipliedBy(price);
+    liabValue = liabTokensUi
+      .multipliedBy(price.plus(conf))
+      .multipliedBy(wrappedI80F48toBigNumber(liabBank.config.liabilityWeightMaint))
+      .multipliedBy(SEIZE_MARGIN);
+  }
 
   /** "collateral" mode: the repay instructions to send, sized below. */
   const repays: {
@@ -892,6 +899,9 @@ export async function deleverage(
       (a) => a[0].toBase58() != config.BANK.toBase58(),
     );
     const repayMeta = toMeta(remainingAccounts);
+    if (liabTokenProgram.equals(TOKEN_2022_PROGRAM_ID)) {
+      repayMeta.unshift({ pubkey: liabMint, isSigner: false, isWritable: false });
+    }
     instructions.push(
       await program.methods
         .lendingAccountRepay(new BN(0), true)
@@ -899,7 +909,7 @@ export async function deleverage(
           marginfiAccount: config.ACCOUNT,
           bank: config.BANK,
           signerTokenAccount: liabAta,
-          tokenProgram: TOKEN_PROGRAM_ID,
+          tokenProgram: liabTokenProgram,
         })
         .remainingAccounts(repayMeta)
         .instruction(),
@@ -910,9 +920,13 @@ export async function deleverage(
   let illiquid = false;
   /** Set once a partial withdraw covers what is left of the debt. */
   let covered = false;
+  let withdrawn = 0;
   for (const { bankPk, shares, hasEmissions } of banksToWithdrawFrom) {
     const bank = fetchedBanks.get(bankPk.toBase58());
-    if (wrappedI80F48toBigNumber(bank.config.assetWeightInit).isZero()) {
+    if (
+      config.MODE === "liability" &&
+      wrappedI80F48toBigNumber(bank.config.assetWeightInit).isZero()
+    ) {
       continue;
     }
 
@@ -992,10 +1006,7 @@ export async function deleverage(
       }
 
       const proportion = liabValue.dividedBy(seizableValue);
-      // console.log("proportion", proportion.toString());
-
       const fullValue = seizableTokens.multipliedBy(proportion);
-      // console.log("fullValue", fullValue.toString());
 
       const adjustedValue = fullValue.integerValue(BigNumber.ROUND_FLOOR);
 
@@ -1064,7 +1075,7 @@ export async function deleverage(
           tokenProgram,
         ),
       );
-      const signature = await sendAndConfirmTransaction(
+      await sendAndConfirmTransaction(
         connection,
         ataTransaction,
         [user.wallet.payer],
@@ -1169,6 +1180,7 @@ export async function deleverage(
       );
     }
 
+    withdrawn++;
     if (withdrawAll) {
       remainingAccounts = remainingAccounts.filter(
         (a) => a[0].toBase58() != bankPk.toBase58(),
@@ -1176,6 +1188,12 @@ export async function deleverage(
     } else {
       break;
     }
+  }
+
+  if (config.MODE === "collateral" && withdrawn === 0) {
+    // Repaying without seizing anything would just gift the debt.
+    console.log("Nothing seizable from BANK, skipping this account");
+    return skippedResult;
   }
 
   if (illiquid && !covered && liabValue.gte(DUST_LIAB_VALUE)) {

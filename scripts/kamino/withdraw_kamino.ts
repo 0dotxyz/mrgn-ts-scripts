@@ -211,7 +211,9 @@ export async function withdrawKamino(
       const v0Tx = new VersionedTransaction(v0Message);
 
       v0Tx.sign([user.wallet.payer]);
-      const signature = await connection.sendTransaction(v0Tx);
+      const signature = await connection.sendTransaction(v0Tx, {
+        maxRetries: 2,
+      });
       await connection.confirmTransaction(
         { signature, blockhash, lastValidBlockHeight },
         "confirmed"

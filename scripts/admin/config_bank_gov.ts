@@ -71,9 +71,6 @@ export async function configBankGov(
   const wrap = (v?: number) =>
     v === undefined ? null : bigNumberToWrappedI80F48(v);
 
-  const groupKey = (await program.account.bank.fetch(config.BANKS[0].bank)).group;
-  const { governanceAdmin } = await program.account.marginfiGroup.fetch(groupKey);
-
   for (let start = 0; start < config.BANKS.length; start += BANKS_PER_TX) {
     const transaction = new Transaction();
     for (const { bank, update } of config.BANKS.slice(start, start + BANKS_PER_TX)) {
@@ -92,7 +89,7 @@ export async function configBankGov(
             tokenlessRepaymentsAllowed: update.tokenlessRepaymentsAllowed ?? null,
             freezeSettings: null,
           } as any)
-          .accountsPartial({ bank, governanceAdmin })
+          .accounts({ bank })
           .instruction(),
       );
     }

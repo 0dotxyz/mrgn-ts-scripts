@@ -141,6 +141,11 @@ async function main() {
     );
   }
 
+  if (transaction.instructions.length === 0) throw new Error("nothing to configure");
+  if (transaction.instructions.length === 2) {
+    console.warn("needs both the admin and the governance admin signature; run the two parts separately if they differ");
+  }
+
   if (sendTx) {
     try {
       const signature = await sendAndConfirmTransaction(

@@ -184,7 +184,7 @@ export async function withdraw(
       }).compileToV0Message(luts),
     );
     v0Tx.sign([user.wallet.payer]);
-    const signature = await connection.sendTransaction(v0Tx);
+    const signature = await connection.sendTransaction(v0Tx, { maxRetries: 2 });
     await connection.confirmTransaction(
       { signature, blockhash, lastValidBlockHeight },
       "confirmed",

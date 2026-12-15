@@ -26,8 +26,8 @@ const config = {
   BANK: new PublicKey("DMoqjmsuoru986HgfjqrKEvPv8YBufvBGADHUonkadC5"), // LST
   /** Signs and funds the deposit. */
   WALLET: "/.config/deleverager/id.json",
-  /** Whole tokens to deposit, or null for the wallet's entire balance of the bank mint. */
-  AMOUNT_UI: null as number | null,
+  /** Whole tokens to deposit; null = the wallet's entire balance of the bank mint. */
+  AMOUNT_UI: 1 as number | null,
   PRIORITY_MICRO_LAMPORTS: 50_000,
 };
 
@@ -78,7 +78,7 @@ async function main() {
   if (amountNative.lte(0)) problems.push("amount is zero");
   if (amountNative.gt(walletNative)) problems.push("amount exceeds wallet balance");
   if (state !== "operational") problems.push(`bank is ${state}; the ix fails if paused or reduce-only`);
-  if (assetTag !== 0 && assetTag !== 1) problems.push(`asset tag ${assetTag} is not a standard marginfi bank`);
+  if (![0, 1, 2].includes(assetTag)) problems.push(`asset tag ${assetTag} is not a marginfi bank`);
   if (totalShares.lt(MIN_EMISSIONS_SHARE_SUPPLY)) problems.push("share supply below MIN_EMISSIONS_SHARE_SUPPLY");
   if (newAsv.gte(MAX_EMISSIONS_ASSET_SHARE_VALUE)) problems.push("new share value would hit MAX_EMISSIONS_ASSET_SHARE_VALUE");
   if (problems.length) {
