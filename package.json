@@ -17,6 +17,7 @@
     "banks:get-all": "tsx banks/get-banks.ts",
     "banks:get-accounts": "tsx banks/get-bank-accounts.ts",
     "banks:configure-circuit-breaker": "tsx scripts/admin/configure_circuit_breaker.ts",
+    "banks:clear-circuit-breaker": "tsx scripts/admin/clear_circuit_breaker.ts",
     "activity:get": "tsx activity/get.ts",
     "activity:cache": "tsx activity/cache-activity.ts",
     "activity:report": "tsx activity/report.ts",
