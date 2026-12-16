@@ -24,6 +24,7 @@ export type BankConfigGovUpdate = {
   liabilityWeightInit?: number;
   liabilityWeightMaint?: number;
   oracleMaxAge?: number;
+  tokenlessRepaymentsAllowed?: boolean;
 };
 
 export type BankGovEntry = {
@@ -85,7 +86,7 @@ export async function configBankGov(
             assetTag: null,
             oracleMaxConfidence: null,
             oracleMaxAge: update.oracleMaxAge ?? null,
-            tokenlessRepaymentsAllowed: null,
+            tokenlessRepaymentsAllowed: update.tokenlessRepaymentsAllowed ?? null,
             freezeSettings: null,
           } as any)
           .accounts({ bank })

@@ -11,12 +11,16 @@ type Config = {
   BANK: PublicKey;
   // Whether to only include the accounts with active liability positions in the bank
   ONLY_LIABS: boolean;
+  // Whether to only include the accounts using the bank as collateral while borrowing anything
+  // (mutually exclusive with ONLY_LIABS)
+  ONLY_COLLATERAL_BACKING_DEBT: boolean;
 };
 
 const config: Config = {
   PROGRAM_ID: "MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA",
   BANK: new PublicKey("3RVamPQE3nDViuUU7wdZJgnru7Q93cRzdysXA8kjxMiq"),
   ONLY_LIABS: false,
+  ONLY_COLLATERAL_BACKING_DEBT: false,
 };
 
 // ---- Layout constants ----
@@ -136,6 +140,7 @@ async function main() {
     let hasThisBank = false;
     let hasTargetBankAsset = false;
     let hasAnyLiabilities = false;
+    let hasRealDebt = false;
     let hasTargetBankLiability = false;
     let targetBankAssetShares = 0;
 
@@ -146,13 +151,14 @@ async function main() {
 
       const asset = wrappedI80F48toBigNumber(b.assetShares).toNumber();
       const liab = wrappedI80F48toBigNumber(b.liabilityShares).toNumber();
-      const hasEmissions = !wrappedI80F48toBigNumber(
-        b.emissionsOutstanding,
-      ).isZero();
+      // 0.1.12 repurposed `emissions_outstanding` as `premium_outstanding`; emissions are gone.
+      const hasEmissions = false;
 
       if (liab > 0) {
         hasAnyLiabilities = true;
       }
+      // Sub-share residue (e.g. after a bankruptcy) is empty on-chain, not real debt.
+      if (liab >= 1) hasRealDebt = true;
 
       const balInfo = {
         balanceIndex: i,
@@ -183,7 +189,10 @@ async function main() {
 
     // Account must contain a position in this BANK to be included in main output / file
     if (hasThisBank) {
-      if (!config.ONLY_LIABS || hasTargetBankLiability) {
+      if (
+        (!config.ONLY_LIABS || hasTargetBankLiability) &&
+        (!config.ONLY_COLLATERAL_BACKING_DEBT || (hasTargetBankAsset && hasRealDebt))
+      ) {
         jsonOutput.push(accountEntry);
       }
       if (targetBankAssetShares > MIN_SHARES) {

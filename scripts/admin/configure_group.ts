@@ -87,29 +87,68 @@ async function main() {
   let groupBefore = await program.account.marginfiGroup.fetch(config.GROUP);
   // console.log("Current risk admin:", groupBefore.riskAdmin.toString());
 
+  // E-mode/risk admins and leverage caps are set by the governance admin (configure_gov).
   const transaction = new Transaction();
-  transaction.add(
-    await program.methods
-      .marginfiGroupConfigure(
-        config.ADMIN_GENERAL ?? groupBefore.admin,
-        config.EMODE_ADMIN ?? groupBefore.emodeAdmin,
-        config.CURVE_ADMIN ?? groupBefore.delegateCurveAdmin,
-        config.LIMIT_ADMIN ?? groupBefore.delegateLimitAdmin,
-        config.FLOW_ADMIN ?? groupBefore.delegateFlowAdmin,
-        config.EMISS_ADMIN ?? groupBefore.delegateEmissionsAdmin,
-        config.META_ADMIN ?? groupBefore.metadataAdmin,
-        config.RISK_ADMIN ?? groupBefore.riskAdmin,
-        config.EMODE_MAX_INIT_LEVERAGE ?? null,
-        config.EMODE_MAX_MAINT_LEVERAGE ?? null,
-        config.SAME_ASSET_EMODE_INIT_LEVERAGE ?? null,
-        config.SAME_ASSET_EMODE_MAINT_LEVERAGE ?? null,
-      )
-      .accountsPartial({
-        marginfiGroup: config.GROUP,
-        admin: config.MULTISIG ?? user.wallet.publicKey,
-      })
-      .instruction(),
+  if (
+    config.ADMIN_GENERAL ||
+    config.CURVE_ADMIN ||
+    config.LIMIT_ADMIN ||
+    config.FLOW_ADMIN ||
+    config.EMISS_ADMIN ||
+    config.META_ADMIN
+  ) {
+    transaction.add(
+      await program.methods
+        .marginfiGroupConfigure(
+          config.ADMIN_GENERAL ?? null,
+          config.CURVE_ADMIN ?? null,
+          config.LIMIT_ADMIN ?? null,
+          config.FLOW_ADMIN ?? null,
+          config.EMISS_ADMIN ?? null,
+          config.META_ADMIN ?? null,
+        )
+        .accountsPartial({
+          marginfiGroup: config.GROUP,
+          admin: config.MULTISIG ?? user.wallet.publicKey,
+        })
+        .instruction(),
+    );
+  }
+  if (
+    config.EMODE_ADMIN ||
+    config.RISK_ADMIN ||
+    config.EMODE_MAX_INIT_LEVERAGE ||
+    config.EMODE_MAX_MAINT_LEVERAGE ||
+    config.SAME_ASSET_EMODE_INIT_LEVERAGE ||
+    config.SAME_ASSET_EMODE_MAINT_LEVERAGE
+  ) {
+    transaction.add(
+      await program.methods
+        .marginfiGroupConfigureGov(
+          null,
+          config.EMODE_ADMIN ?? null,
+          config.RISK_ADMIN ?? null,
+          config.EMODE_MAX_INIT_LEVERAGE ?? null,
+          config.EMODE_MAX_MAINT_LEVERAGE ?? null,
+          config.SAME_ASSET_EMODE_INIT_LEVERAGE ?? null,
+          config.SAME_ASSET_EMODE_MAINT_LEVERAGE ?? null,
+        )
+        .accountsPartial({
+          marginfiGroup: config.GROUP,
+          governanceAdmin: groupBefore.governanceAdmin,
+        })
+        .instruction(),
+    );
+  }
+
+  if (transaction.instructions.length === 0) throw new Error("nothing to configure");
+  const payer = config.MULTISIG ?? user.wallet.publicKey;
+  const govIx = transaction.instructions.find((ix) =>
+    ix.keys.some((k) => k.isSigner && k.pubkey.equals(groupBefore.governanceAdmin)),
   );
+  if (govIx && !groupBefore.governanceAdmin.equals(payer)) {
+    console.warn(`gov settings need the governance admin (${groupBefore.governanceAdmin}) to sign, not ${payer}`);
+  }
 
   if (sendTx) {
     try {
@@ -176,6 +215,13 @@ async function main() {
       requireAllSignatures: false,
       verifySignatures: false,
     });
+    const sim = await connection.simulateTransaction(transaction);
+    console.log(
+      "simulate:",
+      sim.value.err ? "FAIL " + JSON.stringify(sim.value.err) : "ok",
+      `(${sim.value.unitsConsumed} CU)`,
+    );
+    if (sim.value.err) (sim.value.logs ?? []).forEach((l) => console.log("  " + l));
     const base58Transaction = bs58.encode(serializedTransaction);
     console.log("Base58-encoded transaction:", base58Transaction);
   }
