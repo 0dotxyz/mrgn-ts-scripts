@@ -29,8 +29,10 @@ import {
   deriveLiquidityVaultAuthority,
 } from "../common/pdas";
 import {
+  ASSET_TAG_DRIFT,
   ASSET_TAG_JUPLEND,
   ASSET_TAG_KAMINO,
+  ASSET_TAG_SOLEND,
 } from "../../lib/constants";
 import {
   makeKaminoWithdrawIx,
@@ -157,7 +159,7 @@ export function deriveStakedOnramp(voteAccount: PublicKey): PublicKey {
 /// is funded. `repay_all` settles the debt as of execution, which is a few slots after this check,
 /// so it covers interest accrued in between.
 const REPAY_FUNDING_BUFFER_BPS = 10;
-/** PARTIAL mode stops the run once the wallet can no longer repay at least this much (USD). */
+/** PARTIAL mode skips an account when the wallet can repay less than this of its debt (USD). */
 const PARTIAL_MIN_REPAY_USD = 10;
 
 /// Group pubkey -> fetched group, shared across `deleverage` calls (only read for `riskAdmin`).
@@ -426,8 +428,13 @@ export async function deleverage(
     const holdsBank = config.BALANCES.some(
       (b) => b.isCollateral && b.bankPk.equals(config.BANK),
     );
-    const owes = config.BALANCES.some((b) => !b.isCollateral && !b.shares.isNaN());
+    const owes = config.BALANCES.some((b) => !b.isCollateral && b.shares.gte(1));
     if (!holdsBank || !owes) return skippedResult;
+    // 0.1.12 rejects withdrawing zero-init-weight collateral in receivership (see the withdraw loop).
+    if (wrappedI80F48toBigNumber(liabBank.config.assetWeightInit).isZero()) {
+      console.log("BANK has zero init weight: not seizable on 0.1.12, skipping");
+      return skippedResult;
+    }
     console.log();
     console.log("Deleveraging account: ", config.ACCOUNT.toBase58());
   }
@@ -463,11 +470,11 @@ export async function deleverage(
     shares,
     hasEmissions,
   } of config.BALANCES) {
-    if (config.MODE === "collateral" && !isCollateral && !shares.isNaN()) {
+    if (config.MODE === "collateral" && !isCollateral && shares.gte(1)) {
       debts.push({ bankPk, shares });
     }
     if (config.MODE === "liability" && config.BANK.toBase58() == bankPk.toBase58()) {
-      if (isCollateral || shares.isNaN()) {
+      if (isCollateral || !shares.gte(1)) {
         return skippedResult;
       } else {
         console.log();
@@ -660,8 +667,11 @@ export async function deleverage(
       "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
       "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", // USDS
     ];
+    // Tokenless debts first, so the e-mode step below leaves a token-funded debt open.
     const rank = (bankPk: PublicKey) => {
-      const i = preferred.indexOf(fetchedBanks.get(bankPk.toBase58()).mint.toBase58());
+      const bank = fetchedBanks.get(bankPk.toBase58());
+      if (isRiskAdmin && (BigInt(bank.flags.toString()) & TOKENLESS_REPAYMENTS_ALLOWED) !== 0n) return -1;
+      const i = preferred.indexOf(bank.mint.toBase58());
       return i === -1 ? preferred.length : i;
     };
     debts.sort((a, b) => rank(a.bankPk) - rank(b.bankPk));
@@ -682,8 +692,8 @@ export async function deleverage(
       ),
     );
 
-    // First debt the wallet fell short on, reported if the account ends up below the minimum.
-    let shortfall: InsufficientRepayFunds | undefined;
+    /** PARTIAL: the wallet fell short on some debt of this account. */
+    let shortfall = false;
     for (const [idx, { bankPk, shares }] of debts.entries()) {
       if (toCover.lte(0)) break;
       const bank = fetchedBanks.get(bankPk.toBase58());
@@ -700,7 +710,16 @@ export async function deleverage(
       let native = repayAll
         ? debtNative.integerValue(BigNumber.ROUND_CEIL)
         : toCover.dividedBy(perNative).integerValue(BigNumber.ROUND_CEIL);
-      const tokenless =
+      // A partial repay may not leave under one share; tokenless only applies to repay_all.
+      const oneShare = wrappedI80F48toBigNumber(bank.liabilityShareValue).integerValue(
+        BigNumber.ROUND_CEIL,
+      );
+      if (!repayAll && debtNative.minus(native).lte(oneShare.plus(1))) {
+        repayAll = true;
+        native = debtNative.integerValue(BigNumber.ROUND_CEIL);
+      }
+      let tokenless =
+        repayAll &&
         isRiskAdmin &&
         (BigInt(bank.flags.toString()) & TOKENLESS_REPAYMENTS_ALLOWED) !== 0n;
       if (config.PARTIAL && !tokenless) {
@@ -720,22 +739,7 @@ export async function deleverage(
           .integerValue(BigNumber.ROUND_FLOOR)
           .minus(claimed);
         if (available.lt(native)) {
-          const needed = native
-            .plus(claimed)
-            .multipliedBy(10_000 + REPAY_FUNDING_BUFFER_BPS)
-            .dividedBy(10_000)
-            .integerValue(BigNumber.ROUND_CEIL);
-          shortfall ??= new InsufficientRepayFunds(
-            config.ACCOUNT,
-            needed.minus(held),
-            held,
-            needed,
-            bank.mintDecimals,
-            bank.mint,
-          );
-          const oneShare = wrappedI80F48toBigNumber(bank.liabilityShareValue).integerValue(
-            BigNumber.ROUND_CEIL,
-          );
+          shortfall = true;
           native = BigNumber.min(
             available,
             debtNative.integerValue(BigNumber.ROUND_FLOOR).minus(oneShare),
@@ -749,6 +753,10 @@ export async function deleverage(
         }
       }
       if (emodeBoosted && repayAll && idx === debts.length - 1) {
+        if (tokenless) {
+          console.log("E-mode boosted: leaving the (tokenless) last debt open");
+          break;
+        }
         repayAll = false;
         const leftNative = wrappedI80F48toBigNumber(bank.liabilityShareValue).integerValue(
           BigNumber.ROUND_CEIL,
@@ -757,6 +765,7 @@ export async function deleverage(
         console.log(`E-mode boosted: leaving ${leftNative.toString()} native of the last debt open`);
         if (native.lte(0)) break;
       }
+      tokenless &&= repayAll;
       const repaidWeighted = repayAll ? debtWeighted : native.multipliedBy(perNative);
       toCover = toCover.minus(repaidWeighted);
       liabValue = liabValue.plus(repaidWeighted.multipliedBy(SEIZE_MARGIN));
@@ -768,8 +777,8 @@ export async function deleverage(
       );
     }
     if (shortfall && liabUsd.lt(PARTIAL_MIN_REPAY_USD)) {
-      console.log(`PARTIAL: wallet covers only $${liabUsd.toFixed(2)} of this account's debt, stopping`);
-      throw shortfall;
+      console.log(`PARTIAL: wallet covers only $${liabUsd.toFixed(2)} of this account's debt, skipping`);
+      return skippedResult;
     }
     if (repays.length === 0) {
       console.log("Nothing to repay with on this account, skipping");
@@ -782,14 +791,21 @@ export async function deleverage(
       liabValue = bankWeighted.multipliedBy(1.000001);
     }
 
+    // Funding is checked per mint: two debts in the same mint draw on one ATA.
+    const perMint = new Map<string, { bank: any; native: BigNumber }>();
     for (const r of repays) {
       if (r.tokenless) continue;
-      const tokenProgram = (await connection.getAccountInfo(r.bank.mint)).owner;
+      const k = r.bank.mint.toBase58();
+      const prev = perMint.get(k);
+      perMint.set(k, { bank: r.bank, native: (prev?.native ?? BigNumber(0)).plus(r.native) });
+    }
+    for (const { bank, native } of perMint.values()) {
+      const tokenProgram = (await connection.getAccountInfo(bank.mint)).owner;
       await assertRepayFunded(
         connection,
-        getAssociatedTokenAddressSync(r.bank.mint, user.wallet.publicKey, true, tokenProgram),
-        r.native,
-        r.bank,
+        getAssociatedTokenAddressSync(bank.mint, user.wallet.publicKey, true, tokenProgram),
+        native,
+        bank,
         config,
       );
     }
@@ -923,13 +939,6 @@ export async function deleverage(
   let withdrawn = 0;
   for (const { bankPk, shares, hasEmissions } of banksToWithdrawFrom) {
     const bank = fetchedBanks.get(bankPk.toBase58());
-    if (
-      config.MODE === "liability" &&
-      wrappedI80F48toBigNumber(bank.config.assetWeightInit).isZero()
-    ) {
-      continue;
-    }
-
     const shareValue = wrappedI80F48toBigNumber(bank.assetShareValue);
 
     const seizableTokens = shares.multipliedBy(shareValue);
@@ -944,6 +953,24 @@ export async function deleverage(
     const seizableValue = seizableUi
       .multipliedBy(adjustedPrice)
       .multipliedBy(assetWeight);
+
+    // Skipped banks: not seized, so a non-dust position must not count as covering the debt.
+    // Zero-init collateral can't be withdrawn on 0.1.12; 0.1.13 allows it for Collateral-tier
+    // banks in receivership, so drop that part of the skip once prod is upgraded.
+    const unsupported = [ASSET_TAG_DRIFT, ASSET_TAG_SOLEND].includes(bank.config.assetTag);
+    if (
+      unsupported ||
+      (config.MODE === "liability" &&
+        wrappedI80F48toBigNumber(bank.config.assetWeightInit).isZero())
+    ) {
+      console.log(
+        unsupported
+          ? `Asset tag ${bank.config.assetTag} withdraw unsupported, skipping this bank`
+          : "Zero init weight: not withdrawable in receivership on 0.1.12, skipping this bank",
+      );
+      if (seizableValue.gte(DUST_LIAB_VALUE)) illiquid = true;
+      continue;
+    }
 
     console.log();
     console.log("bank: ", bankPk.toString());
@@ -1190,7 +1217,7 @@ export async function deleverage(
     }
   }
 
-  if (config.MODE === "collateral" && withdrawn === 0) {
+  if (withdrawn === 0 && !covered && (config.MODE === "collateral" || !tokenlessRepay)) {
     // Repaying without seizing anything would just gift the debt.
     console.log("Nothing seizable from BANK, skipping this account");
     return skippedResult;
@@ -1267,10 +1294,11 @@ export async function deleverage(
     const signature = await connection.sendTransaction(v0Tx, {
       maxRetries: 2,
     });
-    await connection.confirmTransaction(
+    const confirmed = await connection.confirmTransaction(
       { signature, blockhash, lastValidBlockHeight },
       "confirmed",
     );
+    if (confirmed.value.err) throw new Error(JSON.stringify(confirmed.value.err));
     ok = true;
     console.log("Success:", signature);
   } catch (error) {
@@ -1309,10 +1337,11 @@ export async function deleverage(
         const signature = await connection.sendTransaction(v0Tx, {
           maxRetries: 2,
         });
-        await connection.confirmTransaction(
+        const confirmed = await connection.confirmTransaction(
           { signature, blockhash, lastValidBlockHeight },
           "confirmed",
         );
+        if (confirmed.value.err) throw new Error(JSON.stringify(confirmed.value.err));
         ok = true;
         console.log("Success:", signature);
       } catch (error) {

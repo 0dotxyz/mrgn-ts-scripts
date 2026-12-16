@@ -142,8 +142,12 @@ async function main() {
   }
 
   if (transaction.instructions.length === 0) throw new Error("nothing to configure");
-  if (transaction.instructions.length === 2) {
-    console.warn("needs both the admin and the governance admin signature; run the two parts separately if they differ");
+  const payer = config.MULTISIG ?? user.wallet.publicKey;
+  const govIx = transaction.instructions.find((ix) =>
+    ix.keys.some((k) => k.isSigner && k.pubkey.equals(groupBefore.governanceAdmin)),
+  );
+  if (govIx && !groupBefore.governanceAdmin.equals(payer)) {
+    console.warn(`gov settings need the governance admin (${groupBefore.governanceAdmin}) to sign, not ${payer}`);
   }
 
   if (sendTx) {

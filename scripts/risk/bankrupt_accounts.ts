@@ -5,21 +5,12 @@
  * from the liability bank's insurance vault, the rest socialized across that bank's depositors
  * (asset share value drops). The account is flagged DISABLED / has_been_bankrupted.
  *
- * Signer must be the group's risk admin (set it with scripts/admin/configure_group.ts). Dry run
- * (SEND = false) simulates every tx and writes the plan + per-bank impact; SEND = true settles
- * and writes a CSV log.
+ * Signer must be the group's risk admin (set by the governance admin, via
+ * scripts/admin/configure_group.ts). Dry run (SEND = false) simulates every tx and writes the
+ * plan + per-bank impact; SEND = true settles and writes a CSV log. Txs are v1 (lib/tx-v1.ts).
  *
- * Transactions are v1 (SIMD-0385, lib/tx-v1.ts): up to 4096 bytes / 64 keys, no lookup tables,
- * compute budget + priority fee in the message config.
- *
- * On-chain rules this mirrors (programs/marginfi/src/instructions/marginfi_group/handle_bankruptcy.rs):
- *  - account must be bankrupt: equity assets < $0.10 (BANKRUPT_THRESHOLD) and liabs > assets.
- *    Accounts holding >= $0.10 of collateral must be liquidated first; they are skipped and listed.
- *  - isolated-tier deposits count as $0 in that check, so bankrupting wipes them. Accounts holding
- *    >= ISOLATED_MAX_USD of them are NOT settled; they go to logs/bankruptcy_isolated_*.tsv.
- *  - a liability balance below 1 share is "empty" for health; those are not settled.
- *  - if socialized loss >= the bank's total deposits, the bank is set to KilledByBankruptcy
- *    (irreversible). Legs that would do that are skipped unless the bank is in ALLOW_KILL_BANKS.
+ * An account must be bankrupt on-chain: < $0.10 of collateral and liabs > assets. See the config
+ * for isolated collateral, bank-killing and seizing (SEIZE_FIRST).
  *
  * Re-runnable: state is re-read from chain every run, settled balances simply drop out.
  */
@@ -60,7 +51,7 @@ const config = {
 
   /** Candidate list. Every candidate is re-checked on-chain, the API only narrows the scan. */
   SOURCE_URL: "https://api.0.xyz/v0/solvency?minUsd=0",
-  /** Optional override: file with one account pubkey per line (first tab-separated column). */
+  /** Optional override: one account pubkey per line (first tab column). Ignores MIN_SHORTFALL_USD. */
   ACCOUNTS_FILE: "",
   /** Only settle accounts whose API shortfall is at least this (USD). 0 = everything. */
   MIN_SHORTFALL_USD: 0,
@@ -92,7 +83,7 @@ const config = {
   AUTO_WRAP_SOL: true,
   /** Collateral positions below this (USD) are left in place; the $0.10 limit is on the total. */
   SEIZE_MIN_USD: 0.001,
-  /** Wallet-owned LUT for deleverage.ts txs (extended on demand). */
+  /** LUT for the seizing deleverage txs; must be owned by WALLET (extended on demand). */
   DELEVERAGE_LUT: new PublicKey("3S5KoqRRSEhWSsmfszFnKHaEAE9Yxt5dEMNHm65xqpX8"),
 
   /** Upper bound per tx; the hard limits are v1's 64 keys / 4096 bytes / 1.4M CU. */
@@ -111,7 +102,10 @@ type Leg = {
   bank: PublicKey;
   shares: BigNumber;
   native: BigNumber;
+  /** At price + conf, as the on-chain check sees it. */
   usd: BigNumber;
+  /** At mid price, for reporting. */
+  usdMid: BigNumber;
   covered: BigNumber;
   socialized: BigNumber;
 };
@@ -240,7 +234,7 @@ async function main() {
   type IsolatedRow = { account: string; authority: string; bank: string; amount: BigNumber; usd: BigNumber; shortfall: number };
   const isolated: IsolatedRow[] = [];
   /** Accounts bankrupted despite holding isolated collateral (below ISOLATED_MAX_USD). */
-  const isolatedWiped: { account: string; usd: BigNumber }[] = [];
+  const isolatedWiped = new Map<string, BigNumber>();
 
   /** Plan one account. Returns "seize" when it still holds >= $0.10 of collateral. */
   const planAccount = (c: { address: string; shortfall: number }, acc: any): Plan | "seize" | null => {
@@ -254,6 +248,8 @@ async function main() {
     };
     let unsupported = "";
     const isolatedHere: IsolatedRow[] = [];
+    /** Collateral deleverage can't seize on 0.1.12 (zero init weight). */
+    let zeroInitUsd = BigNumber(0);
     for (const b of acc.lendingAccount.balances) {
       if (!b.active) continue;
       const bankKey = b.bankPk.toBase58();
@@ -286,12 +282,13 @@ async function main() {
       const assetShares = wrappedI80F48toBigNumber(b.assetShares);
       if (assetShares.gte(1)) {
         const amount = assetShares.times(wrappedI80F48toBigNumber(bank.assetShareValue)).div(scale);
-        // Isolated-tier deposits count as $0 in the on-chain equity check, so bankruptcy would
-        // pass and wipe them. Such accounts are set aside into a separate file instead.
         if ("isolated" in bank.config.riskTier) {
           isolatedHere.push({ account: c.address, authority: acc.authority.toBase58(), bank: bankKey, amount, usd: amount.times(mid), shortfall: c.shortfall });
         } else {
           plan.assetUsd = plan.assetUsd.plus(amount.times(assetPrice));
+          if (wrappedI80F48toBigNumber(bank.config.assetWeightInit).isZero()) {
+            zeroInitUsd = zeroInitUsd.plus(amount.times(assetPrice));
+          }
         }
       }
       const liabShares = wrappedI80F48toBigNumber(b.liabilityShares);
@@ -302,20 +299,18 @@ async function main() {
           shares: liabShares,
           native,
           usd: native.div(scale).times(liabPrice),
+          usdMid: native.div(scale).times(mid),
           covered: BigNumber(0),
           socialized: BigNumber(0),
         });
       }
     }
-    // Isolated collateral is wiped by the bankruptcy (it counts $0 on-chain). Accept that below
-    // ISOLATED_MAX_USD per account; above it, set the account aside.
     const isolatedUsd = isolatedHere.reduce((s, r) => s.plus(r.usd), BigNumber(0));
     if (isolatedUsd.gte(config.ISOLATED_MAX_USD)) {
       isolated.push(...isolatedHere);
       skip(`holds isolated collateral >= $${config.ISOLATED_MAX_USD} (set aside)`, c.address);
       return null;
     }
-    if (isolatedHere.length) isolatedWiped.push({ account: c.address, usd: isolatedUsd });
     if (unsupported) { skip(`unsupported: ${unsupported}`, c.address); return null; }
     if (!plan.legs.length) {
       // Sub-share residue (typically left by an earlier bankruptcy) is "empty" on-chain. The P0 API
@@ -323,7 +318,17 @@ async function main() {
       skip("no liability >= 1 share (settled before / sub-share dust, expected)", c.address);
       return null;
     }
-    if (plan.assetUsd.gte(BANKRUPT_THRESHOLD_USD)) return "seize";
+    if (plan.assetUsd.gte(BANKRUPT_THRESHOLD_USD)) {
+      // Seize only from accounts that are insolvent on-chain, not just per the (possibly stale) API.
+      const liabUsd = plan.legs.reduce((s, l) => s.plus(l.usd), BigNumber(0));
+      if (zeroInitUsd.gte(BANKRUPT_THRESHOLD_USD)) {
+        skip(`collateral >= $${BANKRUPT_THRESHOLD_USD} in zero-init-weight banks (not seizable on 0.1.12)`, c.address);
+        return null;
+      }
+      if (liabUsd.gt(plan.assetUsd.times(config.BANKRUPT_MARGIN))) return "seize";
+      skip("not insolvent at cached prices", c.address);
+      return null;
+    }
     // Every leg re-runs the bankruptcy check (liabs > assets) against what is left after the
     // earlier legs. Settle the largest first and stop once the remaining dust debt no longer
     // exceeds the dust collateral: the account is solvent from then on and the ix would fail
@@ -336,6 +341,7 @@ async function main() {
       return keep;
     });
     if (!plan.legs.length) { skip("not insolvent at cached prices", c.address); return null; }
+    if (isolatedHere.length) isolatedWiped.set(c.address, isolatedUsd);
     return plan;
   };
 
@@ -356,7 +362,11 @@ async function main() {
   if (toSeize.length && !config.SEIZE_FIRST) {
     toSeize.forEach((c) => skip(`collateral >= $${BANKRUPT_THRESHOLD_USD} (SEIZE_FIRST off)`, c.address));
   }
-  if (toSeize.length && config.SEIZE_FIRST) {
+  if (toSeize.length && config.SEIZE_FIRST && !isRiskAdmin) {
+    // deleverage signs start/end_deleverage with WALLET, so it can't be simulated before the switch.
+    toSeize.forEach((c) => skip(`collateral >= $${BANKRUPT_THRESHOLD_USD} (seizing needs WALLET as risk admin)`, c.address));
+  }
+  if (toSeize.length && config.SEIZE_FIRST && isRiskAdmin) {
     console.log(`\n====== SEIZING COLLATERAL (${toSeize.length} accounts) ======`);
     const fetchAccount = async (a: string) => program.account.marginfiAccount.fetch(new PublicKey(a));
     for (const c of toSeize) {
@@ -425,7 +435,7 @@ async function main() {
       accounts.set(c.address, acc);
       const p = planAccount(c, acc);
       if (p === "seize") skip(`collateral >= $${BANKRUPT_THRESHOLD_USD}: still above after seizing`, c.address);
-      else if (p) { plans.push(p); console.log(`   seized; bankruptcy planned ($${p.legs.reduce((s, l) => s.plus(l.usd), BigNumber(0)).toFixed(4)})`); }
+      else if (p) { plans.push(p); console.log(`   seized; bankruptcy planned ($${p.legs.reduce((s, l) => s.plus(l.usdMid), BigNumber(0)).toFixed(4)})`); }
     }
   }
 
@@ -457,7 +467,7 @@ async function main() {
       leg.socialized = loss;
       im.n++;
       im.native = im.native.plus(leg.native);
-      im.usd = im.usd.plus(leg.usd);
+      im.usd = im.usd.plus(leg.usdMid);
       im.covered = im.covered.plus(covered);
       im.socialized = im.socialized.plus(loss);
       return true;
@@ -491,9 +501,10 @@ async function main() {
     const usd = isolated.reduce((s, r) => s.plus(r.usd), BigNumber(0));
     console.log(`\n${n} accounts hold isolated collateral >= $${config.ISOLATED_MAX_USD} ($${usd.toFixed(2)}): NOT bankrupted, written to ${isoFile}`);
   }
-  if (isolatedWiped.length) {
-    const usd = isolatedWiped.reduce((s, r) => s.plus(r.usd), BigNumber(0));
-    console.log(`${isolatedWiped.length} accounts hold isolated collateral below $${config.ISOLATED_MAX_USD} ($${usd.toFixed(4)} total): bankrupted, that collateral is written off`);
+  const wiped = runnable.map((p) => isolatedWiped.get(p.account.toBase58())).filter((v): v is BigNumber => !!v);
+  if (wiped.length) {
+    const usd = wiped.reduce((s, v) => s.plus(v), BigNumber(0));
+    console.log(`${wiped.length} accounts hold isolated collateral below $${config.ISOLATED_MAX_USD} ($${usd.toFixed(4)} total): bankrupted, that collateral is written off`);
   }
   console.log("\n====== SKIPPED ======");
   for (const [reason, accs] of skipped)
@@ -582,7 +593,7 @@ async function main() {
     outcomes.push(o);
     for (const leg of o.plan.legs) {
       const k = leg.bank.toBase58();
-      fs.appendFileSync(logFile, [o.status, o.plan.account.toBase58(), k, symbols.get(k) ?? "", leg.native.toFixed(0), leg.usd.toFixed(6), leg.covered.toFixed(0), leg.socialized.toFixed(0), o.signature ?? "", (o.error ?? "").replace(/[,\n]/g, ";")].join(",") + "\n");
+      fs.appendFileSync(logFile, [o.status, o.plan.account.toBase58(), k, symbols.get(k) ?? "", leg.native.toFixed(0), leg.usdMid.toFixed(6), leg.covered.toFixed(0), leg.socialized.toFixed(0), o.signature ?? "", (o.error ?? "").replace(/[,\n]/g, ";")].join(",") + "\n");
     }
   };
 
@@ -603,8 +614,7 @@ async function main() {
       batch.forEach((plan) => record({ status: "simulated", plan }));
       return undefined;
     }
-    // Live usage drifts from the sim by -16%..+33% (seen on mainnet). The v1 priority fee is flat,
-    // so a generous limit costs nothing extra; it only has to stay within the 1.4M cap.
+    // Live CU drifts from the sim; the v1 fee is flat, so pad generously (within the 1.4M cap).
     const units = Math.min(V1_MAX_COMPUTE_UNITS, Math.ceil((sim.unitsConsumed ?? 1_000_000) * 1.6) + 50_000);
     const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
     const { bytes } = signV1(compile(ixs, units, blockhash), [(user.wallet as any).payer]);
@@ -655,7 +665,7 @@ async function main() {
 
   // ---- 6. summary ---------------------------------------------------------------------------------
   const by = (s: Outcome["status"]) => outcomes.filter((o) => o.status === s);
-  const usdOf = (os: Outcome[]) => os.reduce((s, o) => s.plus(o.plan.legs.reduce((t, l) => t.plus(l.usd), BigNumber(0))), BigNumber(0));
+  const usdOf = (os: Outcome[]) => os.reduce((s, o) => s.plus(o.plan.legs.reduce((t, l) => t.plus(l.usdMid), BigNumber(0))), BigNumber(0));
   console.log("\n====== RUN SUMMARY ======");
   // Split accounts produce one outcome per leg, so count distinct accounts.
   const nAcc = (os: Outcome[]) => new Set(os.map((o) => o.plan.account.toBase58())).size;

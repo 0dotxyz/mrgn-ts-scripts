@@ -5,7 +5,7 @@
  * amount / total_asset_shares. Every current depositor gains pro rata, so this is the inverse of
  * the socialized-loss step in `handle_bankruptcy`.
  *
- * SEND = false simulates only. AMOUNT_UI = null deposits the wallet's whole balance of the mint.
+ * Irreversible: the tokens become depositors' value. SEND = false simulates only. AMOUNT_UI = null deposits the wallet's whole balance of the mint.
  */
 import {
   ComputeBudgetProgram,
@@ -27,7 +27,7 @@ const config = {
   /** Signs and funds the deposit. */
   WALLET: "/.config/deleverager/id.json",
   /** Whole tokens to deposit; null = the wallet's entire balance of the bank mint. */
-  AMOUNT_UI: 1 as number | null,
+  AMOUNT_UI: 0.001 as number | null,
   PRIORITY_MICRO_LAMPORTS: 50_000,
 };
 

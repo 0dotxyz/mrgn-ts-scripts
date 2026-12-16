@@ -12,6 +12,7 @@ type Config = {
   // Whether to only include the accounts with active liability positions in the bank
   ONLY_LIABS: boolean;
   // Whether to only include the accounts using the bank as collateral while borrowing anything
+  // (mutually exclusive with ONLY_LIABS)
   ONLY_COLLATERAL_BACKING_DEBT: boolean;
 };
 
@@ -139,6 +140,7 @@ async function main() {
     let hasThisBank = false;
     let hasTargetBankAsset = false;
     let hasAnyLiabilities = false;
+    let hasRealDebt = false;
     let hasTargetBankLiability = false;
     let targetBankAssetShares = 0;
 
@@ -155,6 +157,8 @@ async function main() {
       if (liab > 0) {
         hasAnyLiabilities = true;
       }
+      // Sub-share residue (e.g. after a bankruptcy) is empty on-chain, not real debt.
+      if (liab >= 1) hasRealDebt = true;
 
       const balInfo = {
         balanceIndex: i,
@@ -187,7 +191,7 @@ async function main() {
     if (hasThisBank) {
       if (
         (!config.ONLY_LIABS || hasTargetBankLiability) &&
-        (!config.ONLY_COLLATERAL_BACKING_DEBT || (hasTargetBankAsset && hasAnyLiabilities))
+        (!config.ONLY_COLLATERAL_BACKING_DEBT || (hasTargetBankAsset && hasRealDebt))
       ) {
         jsonOutput.push(accountEntry);
       }
